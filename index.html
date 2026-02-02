@@ -87,11 +87,11 @@
 
   // ---------- Load 5 layers ----------
   Promise.all([
-    loadGeoJson('top10_total.geojson',  'gold',    'Top 10 Total'),
-    loadGeoJson('top10_stem.geojson',   'red',     'Top 10 Stem'),
-    loadGeoJson('top10_branch.geojson', 'cyan',    'Top 10 Branch'),
-    loadGeoJson('top10_root.geojson',   'lime',    'Top 10 Root'),
-    loadGeoJson('top10_leaf.geojson',   'magenta', 'Top 10 Leaf')
+    loadGeoJson('top10_total_geojson.geojson',  'gold',    'Top 10 Total'),
+    loadGeoJson('top10_stem_geojson.geojson',   'red',     'Top 10 Stem'),
+    loadGeoJson('top10_branch_geojson.geojson', 'cyan',    'Top 10 Branch'),
+    loadGeoJson('top10_root_geojson.geojson',   'lime',    'Top 10 Root'),
+    loadGeoJson('top10_leaf_geojson.geojson',   'magenta', 'Top 10 Leaf')
   ]).then(([lyrTotal, lyrStem, lyrBranch, lyrRoot, lyrLeaf]) => {
 
     // Add one default layer
@@ -131,3 +131,4 @@
 </script>
 </body>
 </html>
+
