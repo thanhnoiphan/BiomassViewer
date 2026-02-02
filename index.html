@@ -2,113 +2,258 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Top 10 Biomass Map</title>
+  <title>Top 10 Biomass Viewer</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-  <!-- Leaflet CSS -->
-  <link
-    rel="stylesheet"
-    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-  />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
   <style>
-    html, body { height: 100%; margin: 0; }
+    html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    .app {
+      height: 100%;
+      display: grid;
+      grid-template-columns: 420px 1fr;
+    }
+    .sidebar {
+      border-right: 1px solid #e5e7eb;
+      padding: 12px;
+      overflow: auto;
+      background: #fff;
+    }
+    .title { font-size: 16px; font-weight: 700; margin: 0 0 6px 0; }
+    .subtitle { margin: 0 0 10px 0; color: #4b5563; font-size: 13px; line-height: 1.3; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 10px 0; }
+    .tab {
+      border: 1px solid #d1d5db;
+      background: #f9fafb;
+      padding: 6px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 13px;
+      user-select: none;
+    }
+    .tab.active { background: #111827; color: #fff; border-color: #111827; }
+    .hint { font-size: 12px; color: #6b7280; margin: 6px 0 10px 0; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    thead th {
+      position: sticky; top: 0;
+      background: #fff;
+      border-bottom: 1px solid #e5e7eb;
+      padding: 8px 6px;
+      text-align: left;
+      z-index: 1;
+    }
+    tbody td { border-bottom: 1px solid #f3f4f6; padding: 8px 6px; vertical-align: top; }
+    tbody tr:hover { background: #f9fafb; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; color: #111827; background: #f3f4f6; }
     #map { height: 100%; }
     .legend {
       background: white;
       padding: 10px;
       line-height: 1.4;
-      border-radius: 8px;
+      border-radius: 10px;
       box-shadow: 0 1px 6px rgba(0,0,0,0.2);
-      font-family: sans-serif;
-      font-size: 14px;
+      font-size: 13px;
     }
     .legend .row { display: flex; align-items: center; margin: 4px 0; }
     .swatch { width: 12px; height: 12px; margin-right: 8px; border-radius: 50%; }
   </style>
 </head>
 <body>
-<div id="map"></div>
+<div class="app">
+  <div class="sidebar">
+    <div class="title">Top 10 Biomass Viewer</div>
+    <div class="subtitle">
+      Select a layer to display on the map and view the corresponding Top 10 table.
+      <div class="hint">Tip: click a table row to zoom to the point and open its popup.</div>
+    </div>
 
-<!-- Leaflet JS -->
+    <div class="tabs" id="tabs"></div>
+
+    <div style="margin: 10px 0;">
+      <span class="pill" id="status">Loading data…</span>
+    </div>
+
+    <div id="tableWrap"></div>
+  </div>
+
+  <div id="map"></div>
+</div>
+
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-
 <script>
-  // ---------- Base map ----------
-  const map = L.map('map').setView([47.5, 11.0], 4); // bạn có thể đổi center/zoom
-
+  const map = L.map('map').setView([47.5, 11.0], 4);
   const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors'
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
   }).addTo(map);
 
-  // ---------- Helper: popup content ----------
-  function popupHtml(props, title) {
-    // tùy bạn muốn hiện field nào trong popup
+  // Auto base path (works on GitHub Pages)
+  const BASE_URL = new URL('.', window.location.href).toString();
+
+  const datasets = [
+    { key: 'total',  title: 'Top10 Total',  file: 'top10_total_geojson.geojson',  color: 'gold',    biomassPropHint: ['BiomassTotal_num','Biomass_To','Biomass_To_num','BiomassTotal'] },
+    { key: 'stem',   title: 'Top10 Stem',   file: 'top10_stem_geojson.geojson',   color: 'red',     biomassPropHint: ['BiomassStem_num','Biomass_St','Biomass_St_num','BiomassStem'] },
+    { key: 'branch', title: 'Top10 Branch', file: 'top10_branch_geojson.geojson', color: 'cyan',    biomassPropHint: ['BiomassBranch_num','Biomass_Co','Biomass_Co_num','BiomassBranch'] },
+    { key: 'root',   title: 'Top10 Root',   file: 'top10_root_geojson.geojson',   color: 'lime',    biomassPropHint: ['BiomassRoot_num','Biomass_Co','Biomass_Co_num','BiomassRoot'] },
+    { key: 'leaf',   title: 'Top10 Leaf',   file: 'top10_leaf_geojson.geojson',   color: 'magenta', biomassPropHint: ['BiomassLeaf_num','Biomass_Co','Biomass_Co_num','BiomassLeaf'] }
+  ];
+
+  const layers = {};      // key -> leaflet layer
+  const features = {};    // key -> feature list with markers
+  let activeKey = null;
+
+  function popupHtml(props, title, biomassValue) {
     const lines = [
       `<b>${title}</b>`,
+      biomassValue != null ? `<span class="mono">Biomass: ${biomassValue}</span>` : '',
       props.Species ? `Species: ${props.Species}` : '',
       props.Genus ? `Genus: ${props.Genus}` : '',
       props.Tissue ? `Tissue: ${props.Tissue}` : '',
       props.Reference ? `Reference: ${props.Reference}` : '',
-      // Biomass fields (tùy file geojson có cột nào)
-      props.BiomassTotal_num !== undefined ? `BiomassTotal: ${props.BiomassTotal_num}` : '',
-      props.BiomassStem_num !== undefined ? `BiomassStem: ${props.BiomassStem_num}` : '',
-      props.BiomassBranch_num !== undefined ? `BiomassBranch: ${props.BiomassBranch_num}` : '',
-      props.BiomassRoot_num !== undefined ? `BiomassRoot: ${props.BiomassRoot_num}` : '',
-      props.BiomassLeaf_num !== undefined ? `BiomassLeaf: ${props.BiomassLeaf_num}` : '',
       (props.Lat !== undefined && props.Lon !== undefined) ? `Lat/Lon: ${props.Lat}, ${props.Lon}` : ''
     ].filter(Boolean);
     return lines.join('<br/>');
   }
 
-  // ---------- Helper: create a GeoJSON layer ----------
-  function loadGeoJson(url, color, title) {
-    return fetch(url)
-      .then(r => {
-        if (!r.ok) throw new Error(`Failed to load ${url}`);
-        return r.json();
-      })
-      .then(geojson => {
-        const layer = L.geoJSON(geojson, {
-          pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
-            radius: 7,
-            color: color,
-            weight: 2,
-            fillColor: color,
-            fillOpacity: 0.6
-          }),
-          onEachFeature: (feature, lyr) => {
-            lyr.bindPopup(popupHtml(feature.properties || {}, title));
-          }
-        });
-        return layer;
-      });
+  function findBiomass(props, hints) {
+    for (const k of hints) {
+      if (props && props[k] !== undefined && props[k] !== null && props[k] !== '') return props[k];
+    }
+    // fallback: try any numeric-looking key containing "Biomass"
+    if (props) {
+      for (const [k,v] of Object.entries(props)) {
+        if (/biomass/i.test(k) && typeof v === 'number') return v;
+        if (/biomass/i.test(k) && typeof v === 'string' && v !== 'NA' && v.trim() !== '' && !isNaN(Number(v))) return Number(v);
+      }
+    }
+    return null;
   }
 
-  // ---------- Load 5 layers ----------
-  Promise.all([
-    loadGeoJson('top10_total_geojson.geojson',  'gold',    'Top 10 Total'),
-    loadGeoJson('top10_stem_geojson.geojson',   'red',     'Top 10 Stem'),
-    loadGeoJson('top10_branch_geojson.geojson', 'cyan',    'Top 10 Branch'),
-    loadGeoJson('top10_root_geojson.geojson',   'lime',    'Top 10 Root'),
-    loadGeoJson('top10_leaf_geojson.geojson',   'magenta', 'Top 10 Leaf')
-  ]).then(([lyrTotal, lyrStem, lyrBranch, lyrRoot, lyrLeaf]) => {
+  async function loadDataset(ds) {
+    const url = new URL(ds.file, BASE_URL).toString();
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`Failed to load ${ds.file} (HTTP ${r.status})`);
+    const geojson = await r.json();
 
-    // Add one default layer
-    lyrTotal.addTo(map);
-    map.fitBounds(lyrTotal.getBounds(), { padding: [20, 20] });
+    const markers = [];
+    const layer = L.geoJSON(geojson, {
+      pointToLayer: (feature, latlng) => {
+        const m = L.circleMarker(latlng, {
+          radius: 7, color: ds.color, weight: 2, fillColor: ds.color, fillOpacity: 0.65
+        });
+        markers.push({ feature, marker: m });
+        return m;
+      },
+      onEachFeature: (feature, lyr) => {
+        const props = feature.properties || {};
+        const biomass = findBiomass(props, ds.biomassPropHint);
+        lyr.bindPopup(popupHtml(props, ds.title, biomass));
+      }
+    });
 
-    // Layer control
-    const overlays = {
-      "Top10 Total": lyrTotal,
-      "Top10 Stem": lyrStem,
-      "Top10 Branch": lyrBranch,
-      "Top10 Root": lyrRoot,
-      "Top10 Leaf": lyrLeaf
-    };
-    L.control.layers({ "OpenStreetMap": osm }, overlays, { collapsed: false }).addTo(map);
+    layers[ds.key] = layer;
+    features[ds.key] = markers;
+  }
 
-    // Legend
+  function setActive(key) {
+    // remove all layers
+    Object.values(layers).forEach(l => map.removeLayer(l));
+
+    activeKey = key;
+    const ds = datasets.find(d => d.key === key);
+
+    // add active layer
+    layers[key].addTo(map);
+
+    // fit bounds if possible
+    try {
+      const b = layers[key].getBounds();
+      if (b.isValid()) map.fitBounds(b, { padding: [20,20] });
+    } catch (e) {}
+
+    // update tabs
+    document.querySelectorAll('.tab').forEach(el => {
+      el.classList.toggle('active', el.dataset.key === key);
+    });
+
+    // render table
+    renderTable(ds);
+  }
+
+  function renderTable(ds) {
+    const rows = features[ds.key] || [];
+    const wrap = document.getElementById('tableWrap');
+
+    const head = `
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Biomass</th>
+            <th>Species</th>
+            <th>Tissue</th>
+            <th>Lat</th>
+            <th>Lon</th>
+          </tr>
+        </thead>
+        <tbody>
+    `;
+
+    const body = rows.map((x, i) => {
+      const props = x.feature.properties || {};
+      const biomass = findBiomass(props, ds.biomassPropHint);
+      const sp = props.Species || '';
+      const tissue = props.Tissue || '';
+      const lat = props.Lat ?? (x.feature.geometry?.coordinates?.[1]);
+      const lon = props.Lon ?? (x.feature.geometry?.coordinates?.[0]);
+
+      return `
+        <tr data-idx="${i}">
+          <td class="mono">${i+1}</td>
+          <td class="mono">${biomass ?? ''}</td>
+          <td>${sp}</td>
+          <td>${tissue}</td>
+          <td class="mono">${lat ?? ''}</td>
+          <td class="mono">${lon ?? ''}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const tail = `
+        </tbody>
+      </table>
+    `;
+
+    wrap.innerHTML = head + body + tail;
+
+    // click row -> zoom + popup
+    wrap.querySelectorAll('tbody tr').forEach(tr => {
+      tr.addEventListener('click', () => {
+        const idx = Number(tr.dataset.idx);
+        const item = rows[idx];
+        if (!item) return;
+        const ll = item.marker.getLatLng();
+        map.setView(ll, Math.max(map.getZoom(), 8));
+        item.marker.openPopup();
+      });
+    });
+  }
+
+  function buildTabs() {
+    const tabs = document.getElementById('tabs');
+    tabs.innerHTML = '';
+    for (const ds of datasets) {
+      const btn = document.createElement('div');
+      btn.className = 'tab';
+      btn.textContent = ds.title;
+      btn.dataset.key = ds.key;
+      btn.addEventListener('click', () => setActive(ds.key));
+      tabs.appendChild(btn);
+    }
+  }
+
+  function addLegend() {
     const legend = L.control({ position: 'bottomleft' });
     legend.onAdd = function() {
       const div = L.DomUtil.create('div', 'legend');
@@ -123,12 +268,25 @@
       return div;
     };
     legend.addTo(map);
+  }
 
-  }).catch(err => {
-    alert(err.message);
-    console.error(err);
-  });
+  (async function main() {
+    try {
+      buildTabs();
+      addLegend();
+
+      for (const ds of datasets) {
+        await loadDataset(ds);
+      }
+
+      document.getElementById('status').textContent = 'Loaded ✓';
+      setActive('total'); // default
+    } catch (err) {
+      document.getElementById('status').textContent = 'Error';
+      alert(err.message);
+      console.error(err);
+    }
+  })();
 </script>
 </body>
 </html>
-
