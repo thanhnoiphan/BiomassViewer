@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Top 10 Biomass Map</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+  <style>
+    html, body { height: 100%; margin: 0; }
+    #map { height: 100%; }
+    .legend {
+      background: white;
+      padding: 10px;
+      line-height: 1.4;
+      border-radius: 8px;
+      box-shadow: 0 1px 6px rgba(0,0,0,0.2);
+      font-family: sans-serif;
+      font-size: 14px;
+    }
+    .legend .row { display: flex; align-items: center; margin: 4px 0; }
+    .swatch { width: 12px; height: 12px; margin-right: 8px; border-radius: 50%; }
+  </style>
+</head>
+<body>
+<div id="map"></div>
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+  // ---------- Base map ----------
+  const map = L.map('map').setView([47.5, 11.0], 4); // bạn có thể đổi center/zoom
+
+  const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  // ---------- Helper: popup content ----------
+  function popupHtml(props, title) {
+    // tùy bạn muốn hiện field nào trong popup
+    const lines = [
+      `<b>${title}</b>`,
+      props.Species ? `Species: ${props.Species}` : '',
+      props.Genus ? `Genus: ${props.Genus}` : '',
+      props.Tissue ? `Tissue: ${props.Tissue}` : '',
+      props.Reference ? `Reference: ${props.Reference}` : '',
+      // Biomass fields (tùy file geojson có cột nào)
+      props.BiomassTotal_num !== undefined ? `BiomassTotal: ${props.BiomassTotal_num}` : '',
+      props.BiomassStem_num !== undefined ? `BiomassStem: ${props.BiomassStem_num}` : '',
+      props.BiomassBranch_num !== undefined ? `BiomassBranch: ${props.BiomassBranch_num}` : '',
+      props.BiomassRoot_num !== undefined ? `BiomassRoot: ${props.BiomassRoot_num}` : '',
+      props.BiomassLeaf_num !== undefined ? `BiomassLeaf: ${props.BiomassLeaf_num}` : '',
+      (props.Lat !== undefined && props.Lon !== undefined) ? `Lat/Lon: ${props.Lat}, ${props.Lon}` : ''
+    ].filter(Boolean);
+    return lines.join('<br/>');
+  }
+
+  // ---------- Helper: create a GeoJSON layer ----------
+  function loadGeoJson(url, color, title) {
+    return fetch(url)
+      .then(r => {
+        if (!r.ok) throw new Error(`Failed to load ${url}`);
+        return r.json();
+      })
+      .then(geojson => {
+        const layer = L.geoJSON(geojson, {
+          pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
+            radius: 7,
+            color: color,
+            weight: 2,
+            fillColor: color,
+            fillOpacity: 0.6
+          }),
+          onEachFeature: (feature, lyr) => {
+            lyr.bindPopup(popupHtml(feature.properties || {}, title));
+          }
+        });
+        return layer;
+      });
+  }
+
+  // ---------- Load 5 layers ----------
+  Promise.all([
+    loadGeoJson('top10_total.geojson',  'gold',    'Top 10 Total'),
+    loadGeoJson('top10_stem.geojson',   'red',     'Top 10 Stem'),
+    loadGeoJson('top10_branch.geojson', 'cyan',    'Top 10 Branch'),
+    loadGeoJson('top10_root.geojson',   'lime',    'Top 10 Root'),
+    loadGeoJson('top10_leaf.geojson',   'magenta', 'Top 10 Leaf')
+  ]).then(([lyrTotal, lyrStem, lyrBranch, lyrRoot, lyrLeaf]) => {
+
+    // Add one default layer
+    lyrTotal.addTo(map);
+    map.fitBounds(lyrTotal.getBounds(), { padding: [20, 20] });
+
+    // Layer control
+    const overlays = {
+      "Top10 Total": lyrTotal,
+      "Top10 Stem": lyrStem,
+      "Top10 Branch": lyrBranch,
+      "Top10 Root": lyrRoot,
+      "Top10 Leaf": lyrLeaf
+    };
+    L.control.layers({ "OpenStreetMap": osm }, overlays, { collapsed: false }).addTo(map);
+
+    // Legend
+    const legend = L.control({ position: 'bottomleft' });
+    legend.onAdd = function() {
+      const div = L.DomUtil.create('div', 'legend');
+      div.innerHTML = `
+        <div><b>Layers</b></div>
+        <div class="row"><span class="swatch" style="background:gold"></span>Total</div>
+        <div class="row"><span class="swatch" style="background:red"></span>Stem</div>
+        <div class="row"><span class="swatch" style="background:cyan"></span>Branch</div>
+        <div class="row"><span class="swatch" style="background:lime"></span>Root</div>
+        <div class="row"><span class="swatch" style="background:magenta"></span>Leaf</div>
+      `;
+      return div;
+    };
+    legend.addTo(map);
+
+  }).catch(err => {
+    alert(err.message);
+    console.error(err);
+  });
+</script>
+</body>
+</html>
